@@ -1,0 +1,33 @@
+{
+  "format": "betterfl-rules",
+  "schema": 2,
+  "scope": "mcp-bridge-playbox",
+  "title": "Playbox",
+  "version": "2026.12.23",
+  "rules": [
+    {"id": "playbox.keys", "kind": "fact", "topic": "notes", "instruction": true,
+     "short": "Playbox: only MIDI 60 62 64 65 67 69 71 72 sound, each plays a chord. Read fl_playbox_chords before writing notes.",
+     "text": "Playbox plays chords, not notes. Only the 8 white keys 60 62 64 65 67 69 71 72 sound; every other key, black keys included, is silent. What a key plays depends on preset, chord set and key: read fl_playbox_chords before writing notes and never guess from the key's name.",
+     "tools": ["fl_playbox_chords", "fl_playbox_check", "fl_write_notes"]},
+    {"id": "playbox.layers", "kind": "fact", "topic": "layers", "instruction": true,
+     "short": "Never copy notes between Playbox presets: the same key plays another chord. Use fl_playbox_match.",
+     "text": "The same key plays a different chord in another preset, so a part copied to a second Playbox clashes. Use fl_playbox_match, or a preset with the same chord set AND the same key (fl_playbox_search).",
+     "tools": ["fl_playbox_match", "fl_playbox_search"]},
+    {"id": "playbox.loaded", "kind": "fact", "topic": "state", "instruction": true,
+     "short": "Kontakt does not report Playbox's preset, key or chord set: confirm them before writing notes.",
+     "text": "Kontakt does not tell the host which preset, key or chord set is loaded, and the user can change them at any time. Ask, or look at the plugin window, before writing notes; pass key and chords when they differ from the preset's own.",
+     "tools": ["fl_playbox_state", "fl_playbox_chords", "fl_playbox_check"]},
+    {"id": "playbox.off_key", "kind": "fact", "topic": "notes",
+     "text": "Some chord sets hold notes outside the preset's own key (Glow has one on key 64). fl_playbox_chords marks them with '!'; use clean_keys when the part plays with other instruments.",
+     "tools": ["fl_playbox_chords", "fl_playbox_check"]},
+    {"id": "playbox.humanize", "kind": "fact", "topic": "controls",
+     "text": "The HMN controls vary velocity, sample start, pan and timing from note to note. They do not change the pitch: look for off-key notes in the chords first.",
+     "tools": ["fl_playbox_state", "fl_playbox_set"]},
+    {"id": "playbox.levels", "kind": "fact", "topic": "mix",
+     "text": "Playbox presets differ a lot in loudness (13 LU between two presets in one test). Compare levels again after every preset change.",
+     "tools": ["fl_playbox_set"]},
+    {"id": "playbox.preset_load", "kind": "fact", "topic": "state",
+     "text": "No call is known that loads a Playbox preset or changes its key or chord set. The user does that in the plugin window.",
+     "tools": ["fl_playbox_search"]}
+  ]
+}

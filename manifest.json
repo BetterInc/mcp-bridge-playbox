@@ -1,0 +1,10 @@
+{
+  "id": "mcp-bridge-playbox",
+  "name": "MCP Bridge Playbox",
+  "version": "0.1.0",
+  "description": "Use Native Instruments Playbox in Kontakt 8 from BetterFL MCP Bridge: search presets by key, chord set and sound, see which notes every key plays, match layers to each other, check a part for silent or off-key keys, set the controls by name.",
+  "api_version": 1,
+  "plugins": ["Kontakt 8"],
+  "file_types": [".nksn"],
+  "license": "free"
+}
