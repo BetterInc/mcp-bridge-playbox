@@ -4,6 +4,8 @@ import importlib.util
 import json
 import os
 import struct
+import time
+import types
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -39,6 +41,27 @@ FILES = {"C:/lib/01 Keys/Alpha.nksn": snapshot(9, 0, "One", CELLS, [3]),
          "C:/lib/02 Synths/Beta.nksn": snapshot(9, 0, "Two", OTHER, [3] * 8),
          "C:/lib/02 Synths/Gamma.nksn": snapshot(4, 0, "One", [n - 5 if n else 0 for n in CELLS], [3], 2),
          "C:/lib/02 Synths/Broken.nksn": b"nothing"}
+
+
+class Knobs:
+    """Playbox controls whose display is not their position, like in Kontakt."""
+    def __init__(self):
+        self.v = {2: .5, 3: 0., 4: 1., 5: .5, 6: .6, 7: .1}
+
+    def plugin_channel(self, args, plugin):
+        return 0
+
+    def plugin_params(self, channel, limit=None):
+        v = self.v
+        ms = 10000 * v[7]
+        text = {2: ("Macro A", f"{round(200 * v[2] - 100)} %"), 3: ("Half-Time", "On" if v[3] >= .5 else "Off"),
+                4: ("Lofi", "On" if v[4] >= .5 else "Off"), 5: ("Amb Lvl", f"{50 * v[5] - 40:.1f} dB" if v[5] else "off"),
+                6: ("HMN Vel", f"{round(100 * v[6])} %"), 7: ("ME Att", f"{ms / 1000:.1f}k ms" if ms >= 1000 else f"{ms:.0f} ms")}
+        return [{"param": i, "name": n, "text": t} for i, (n, t) in text.items()]
+
+    def call_tool(self, name, args):
+        for i, x in args["values"].items():
+            self.v[int(i)] = x
 
 
 class Fake:
@@ -124,12 +147,24 @@ class Playbox(unittest.TestCase):
 
     def test_controls(self):
         self.assertIn("ME Att 2", ext.cmd_state({})["controls"])
-        ext.cmd_set({"values": {"macro a": "35%", "ME Att 2": 0.5, "Lofi": "off"}})
-        self.assertEqual(self.api.sent[1]["values"], {"2": 0.35, "8": 0.5, "4": 0.0})
-        for bad in ({"Lofi": 2}, {"Nothing": .5}, {"Lofi": "-3 dB"}):
-            self.assertRaises((ValueError, KeyError), ext.cmd_set, {"values": bad})
         self.api.names = ["Tone"]
         self.assertRaises(RuntimeError, ext.cmd_state, {})
+
+    def test_set_goes_by_the_display(self):
+        k = Knobs()
+        ext.api, ext.time = k, types.SimpleNamespace(sleep=lambda s: None)
+        self.addCleanup(setattr, ext, "time", time)
+        r = ext.cmd_set({"values": {"macro a": "40%", "Amb Lvl": "-6 dB", "Lofi": "off", "ME Att": "7.1k ms", "HMN Vel": 0.25}})
+        self.assertEqual(r["now"], {"Macro A": "40 %", "Amb Lvl": "-6.0 dB", "Lofi": "Off", "ME Att": "7.1k ms", "HMN Vel": "25 %"})
+        self.assertEqual((r["not_reached"], r["before"]["Macro A"]), ({}, "0 %"))
+        self.assertAlmostEqual(k.v[2], 0.7, 2)  # bipolar: 40 % is not position 0.4
+        ends = ext.cmd_set({"values": {"Macro A": "-100%", "HMN Vel": "100%"}})
+        self.assertEqual(ends["now"], {"Macro A": "-100 %", "HMN Vel": "100 %"})
+        self.assertIn("Amb Lvl", ext.cmd_set({"values": {"Amb Lvl": "50 dB"}})["not_reached"])
+        before = dict(k.v)
+        for bad in ({"HMN Vel": 2}, {"Nothing": .5}, {"HMN Vel": "-3 dB"}, {"HMN Vel": "on"}, {"HMN Vel": .5, "Nope": 1}, {"HMN Vel": "loud"}):
+            self.assertRaises((ValueError, KeyError), ext.cmd_set, {"values": bad})
+        self.assertEqual(k.v, before)  # a bad name or unit changes nothing
 
     def test_rules_name_real_tools(self):
         rules = json.load(open(os.path.join(ROOT, "data", "rules.json"), encoding="utf-8"))["rules"]

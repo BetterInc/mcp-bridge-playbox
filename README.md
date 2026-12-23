@@ -13,7 +13,7 @@ this extension works with; you need your own installed and activated copy.
 | `fl_playbox_match` | For layering two presets: which key of the second fits each key of the first |
 | `fl_playbox_check` | Check the notes of a part for silent and off-key keys |
 | `fl_playbox_state` | Playbox's named controls and their values |
-| `fl_playbox_set` | Set controls by name: `{"Macro A": "40%", "Half-Time": "on"}` |
+| `fl_playbox_set` | Set controls by name, to the value they display: `{"Macro A": "40%", "Volume": "-6 dB", "Half-Time": "on"}`. Returns the values before and after |
 
 **Status: 0.1.0, beta.** The preset reader was run on all 321 presets of Playbox 1.0.2, and its chords were compared with
 rendered audio for a few presets. The tools themselves are tested outside FL Studio only.

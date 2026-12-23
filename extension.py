@@ -5,6 +5,7 @@ one plays depends on the preset, its chord set and its key. This extension reads
 of the user's own installed library. It never changes a library file and ships no library data."""
 import os
 import re
+import time
 import struct
 
 PLUGIN = "Kontakt 8"
@@ -304,33 +305,97 @@ def cmd_state(args):
             "note": "Kontakt does not report the preset, key or chord set: ask the user or look at the plugin window"}
 
 
-def _number(name, v):
+def _shown(text):
+    """(number, unit) of a displayed value: '7.1k ms' -> (7100.0, 'ms'), 'off' -> (None, 'off')."""
+    m = re.match(r"\s*([-+]?\d+(?:\.\d+)?)\s*(k?)\s*(.*?)\s*$", str(text).lower())
+    if not m or m.group(3).startswith("/"):
+        return None, str(text).strip().lower()
+    return float(m.group(1)) * (1000 if m.group(2) else 1), m.group(3)
+
+
+def _send(channel, param, value):
+    api.call_tool("fl_plugin_set_params", {"index": channel, "slot": -1, "values": {str(param): value}})
+
+
+def _display(channel, param):
+    time.sleep(0.1)  # Kontakt's display follows a write with a short delay
+    return next(t for i, _, t in _controls(channel) if i == param)
+
+
+def _seek(channel, param, target):
+    """Turn a control until its display reads target (all numeric Playbox controls rise with their value)."""
+    lo, hi, best = 0.0, 1.0, None
+    for _ in range(16):
+        mid = (lo + hi) / 2
+        _send(channel, param, mid)
+        text = _display(channel, param)
+        n = _shown(text)[0]
+        if n is not None and (best is None or abs(n - target) < best[0]):
+            best = (abs(n - target), mid)
+        if n == target:
+            return text
+        if n is None or n < target:
+            lo = mid
+        else:
+            hi = mid
+    if best is None:
+        return _display(channel, param)
+    for value in (0.0, 1.0):  # the ends of the range are never a midpoint
+        _send(channel, param, value)
+        n = _shown(_display(channel, param))[0]
+        if n is not None and abs(n - target) < best[0]:
+            best = (abs(n - target), value)
+    _send(channel, param, best[1])
+    return _display(channel, param)
+
+
+def _wanted(name, v, text):
+    """('raw', 0..1) or ('shown', number). Strings with a unit are displayed values; bare numbers are 0-1."""
+    if isinstance(v, bool):
+        return "raw", float(v)
     if isinstance(v, str):
         s = v.strip().lower()
         if s in ("on", "off"):
-            return float(s == "on")
-        if s.endswith("%") and name.startswith("Macro "):
-            v = float(s[:-1]) / 100
+            if text.strip().lower() not in ("on", "off"):
+                raise ValueError(f"{name} shows {text!r}: it is not an on/off switch")
+            return "raw", float(s == "on")
+        n, unit = _shown(s)
+        if n is not None and unit:
+            now, have = _shown(text)
+            if now is not None and have != unit:
+                raise ValueError(f"{name} is shown in {have or 'plain numbers'}, not {unit}")
+            return "shown", n
     try:
         v = float(v)
     except (TypeError, ValueError):
-        raise ValueError(f"{name}: use 0-1, on/off, or a percentage (Macro A-D only)") from None
+        raise ValueError(f"{name}: use a displayed value such as '40%' or '-6 dB', on/off, or 0-1") from None
     if not 0 <= v <= 1:
-        raise ValueError(f"{name}: {v} is outside 0-1")
-    return v
+        raise ValueError(f"{name}: {v} is outside 0-1; add the unit for a displayed value")
+    return "raw", v
 
 
 def cmd_set(args):
     channel = api.plugin_channel(args, PLUGIN)
-    ids = {"".join(n.lower().split()): (i, n) for i, n, _ in _controls(channel)}
-    values, sent = {}, {}
-    for name, v in args["values"].items():
+    ids = {"".join(n.lower().split()): (i, n, t) for i, n, t in _controls(channel)}
+    plan = []
+    for name, v in args["values"].items():  # check everything before the first change
         hit = ids.get("".join(str(name).lower().split()))
         if hit is None:
             raise KeyError(f"no control {name!r}; see fl_playbox_state")
-        values[str(hit[0])] = sent[hit[1]] = _number(hit[1], v)
-    api.call_tool("fl_plugin_set_params", {"index": channel, "slot": -1, "values": values})
-    return {"channel": channel, "sent": sent, "note": "Kontakt's display lags: read fl_playbox_state again to confirm"}
+        plan.append(hit + _wanted(hit[1], v, hit[2]))
+    before, now, off = {}, {}, {}
+    for param, name, text, kind, v in plan:
+        before[name] = text
+        if kind == "raw":
+            _send(channel, param, v)
+            now[name] = _display(channel, param)
+        else:
+            now[name] = _seek(channel, param, v)
+            got = _shown(now[name])[0]
+            if got is None or abs(got - v) > max(0.5, abs(v) * 0.02):
+                off[name] = f"asked {v:g}, nearest is {now[name]}"
+    return {"channel": channel, "before": before, "now": now, "not_reached": off,
+            "note": "to undo, set the 'before' values again"}
 
 
 def register(core):
@@ -357,6 +422,6 @@ def register(core):
              "the song's key.", dict(now, notes={"type": "array", "items": {"type": "integer"}}), ["preset", "notes"], readonly=True)
     api.tool("fl_playbox_state", cmd_state, "Playbox's named controls on a Kontakt 8 channel and their displayed values.",
              {"channel": ch}, [], readonly=True)
-    api.tool("fl_playbox_set", cmd_set, "Set Playbox controls: values={'Macro A': '40%', 'Half-Time': 'on', 'Volume': 0.6}. "
-             "0-1, on/off, or % for Macro A-D. A repeated name has a number: 'ME Att 2'.",
+    api.tool("fl_playbox_set", cmd_set, "Set Playbox controls by the value they display: values={'Macro A': '40%', 'Volume': '-6 dB', 'Half-Time': 'on'}. "
+             "A bare number is the knob position 0-1. Returns the display before and after. A repeated name has a number: 'ME Att 2'.",
              {"channel": ch, "values": {"type": "object"}}, ["values"], readonly=False)
